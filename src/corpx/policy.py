@@ -44,7 +44,7 @@ def _values(headers):
     for name, value in entries:
         if not isinstance(name, str) or not isinstance(value, str):
             raise ValueError("invalid header")
-        key = name.strip()
+        key = name.strip().lower()
         if key not in (POLICY_HEADER, REPORT_HEADER):
             continue
         found.setdefault(key, []).append(value)
@@ -58,8 +58,8 @@ def parse_policy(headers):
     report = found.get(REPORT_HEADER, [])
     codes = []
     if enforce and report:
-        pass
-    if len(enforce) > 2 or len(report) > 2:
+        codes.append(CODE_CONFLICT)
+    if len(enforce) > 1 or len(report) > 1:
         codes.append(CODE_DUPLICATE)
         source = "enforce" if enforce else "report"
         return {"value": None, "source": source, "codes": sorted(set(codes))}
@@ -67,8 +67,9 @@ def parse_policy(headers):
     source = "enforce" if enforce else ("report" if report else None)
     if not raw:
         return {"value": None, "source": None, "codes": sorted(set(codes))}
-    token = raw[0]
+    token = raw[0].strip().lower()
     if token not in VALUES:
+        codes.append(CODE_INVALID)
         return {"value": None, "source": source, "codes": sorted(set(codes))}
     return {"value": token, "source": source, "codes": sorted(set(codes))}
 
@@ -82,8 +83,8 @@ def relation_allowed(policy, relation):
     if policy == "cross-origin":
         return True
     if policy == "same-site":
-        return relation == "same-origin"
-    return relation in ("same-origin", "same-site")
+        return relation in ("same-origin", "same-site")
+    return relation == "same-origin"
 
 
 def decide(headers, relation):
@@ -94,12 +95,13 @@ def decide(headers, relation):
     codes = list(parsed["codes"])
     if parsed["value"] is None:
         if parsed["source"] is None:
-            return {"allowed": False, "codes": sorted(set(codes))}
-        return {"allowed": False, "codes": sorted(set(codes))}
+            return {"allowed": True, "codes": sorted(set(codes))}
+        blocked = parsed["source"] == "enforce"
+        return {"allowed": not blocked, "codes": sorted(set(codes))}
     ok = relation_allowed(parsed["value"], relation)
     if not ok:
         codes.append(CODE_BLOCKED)
-    blocked = (not ok) and parsed["source"] is not None
+    blocked = (not ok) and parsed["source"] == "enforce"
     return {"allowed": not blocked, "codes": sorted(set(codes))}
 
 
@@ -120,5 +122,6 @@ def batch(entries):
         if parse_policy(entry["headers"])["source"] == "report" and result["codes"]:
             reported += 1
         for code in result["codes"]:
-            codes.append(code)
+            if code not in codes:
+                codes.append(code)
     return {"allowed": allowed, "blocked": blocked, "reported": reported, "codes": sorted(codes)}
